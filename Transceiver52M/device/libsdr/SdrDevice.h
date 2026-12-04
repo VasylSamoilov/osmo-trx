@@ -153,6 +153,9 @@ class SdrDevice : public RadioDevice {
 	unsigned long tx_late = 0, tx_late_reported = 0, tx_resyncs = 0;
 	std::atomic<bool> tx_underrun{ false };
 	int tx_timeline_rc = 0;
+	bool tx_delay_warned = false;
+	unsigned long tx_line_resets = 0;	/* the RX and TX lines' restarts */
+	int tx_trc_prev = -1;
 
 	double report_time = 0.0;
 	bool loopback = false;		/* --trx-loopback-measure: RX hears our TX */
