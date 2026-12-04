@@ -157,6 +157,11 @@ AC_ARG_WITH(bladerf, [
         [enable bladeRF])
 ])
 
+AC_ARG_WITH(libsdr, [
+    AS_HELP_STRING([--with-libsdr=DIR],
+        [enable the osmocom-analog libsdr transceiver (osmo-trx-sdr), DIR: a built osmocom-analog tree])
+])
+
 AC_ARG_WITH(mstrx, [
     AS_HELP_STRING([--with-mstrx],
         [enable MS TRX])
@@ -220,6 +225,18 @@ AS_IF([test "x$with_uhd" = "xyes"],[
 
 AS_IF([test "x$with_bladerf" = "xyes"], [
     PKG_CHECK_MODULES(BLADE, libbladeRF >= 2.0)
+])
+
+AS_IF([test "x$with_libsdr" != "x" && test "x$with_libsdr" != "xno"], [
+    AS_IF([test "x$with_libsdr" = "xyes"], [AC_MSG_ERROR([--with-libsdr needs the osmocom-analog tree: --with-libsdr=DIR])])
+    LIBSDR_DIR=`cd "$with_libsdr" && pwd`
+    AS_IF([test -x "$LIBSDR_DIR/contrib/osmo-trx/libsdr-flags.sh" && test -f "$LIBSDR_DIR/src/libsdr/libsdr.a"], [],
+        [AC_MSG_ERROR([$with_libsdr: no built osmocom-analog with contrib/osmo-trx/libsdr-flags.sh])])
+    LIBSDR_CFLAGS=`"$LIBSDR_DIR/contrib/osmo-trx/libsdr-flags.sh" --cflags`
+    LIBSDR_LIBS=`"$LIBSDR_DIR/contrib/osmo-trx/libsdr-flags.sh" --libs`
+    AC_SUBST(LIBSDR_CFLAGS)
+    AC_SUBST(LIBSDR_LIBS)
+    with_libsdr=yes
 ])
 
 AC_MSG_CHECKING([whether to enable building MS TRX])
@@ -290,6 +307,7 @@ AM_CONDITIONAL(DEVICE_USRP1, [test "x$with_usrp1" = "xyes"])
 AM_CONDITIONAL(DEVICE_LMS, [test "x$with_lms" = "xyes"])
 AM_CONDITIONAL(DEVICE_IPC, [test "x$with_ipc" = "xyes"])
 AM_CONDITIONAL(DEVICE_BLADE, [test "x$with_bladerf" = "xyes"])
+AM_CONDITIONAL(DEVICE_LIBSDR, [test "x$with_libsdr" = "xyes"])
 AM_CONDITIONAL(ARCH_ARM, [test "x$with_neon" = "xyes" || test "x$with_neon_vfpv4" = "xyes"])
 AM_CONDITIONAL(ARCH_ARM_A15, [test "x$with_neon_vfpv4" = "xyes"])
 AM_CONDITIONAL(ENABLE_MS_TRX, [test "x$with_mstrx" = "xyes"])
@@ -397,6 +415,7 @@ AC_CONFIG_FILES([\
     Transceiver52M/device/lms/Makefile \
     Transceiver52M/device/ipc/Makefile \
     Transceiver52M/device/bladerf/Makefile \
+    Transceiver52M/device/libsdr/Makefile \
     tests/Makefile \
     tests/libosmo-trx/Makefile \
     tests/CommonLibs/Makefile \

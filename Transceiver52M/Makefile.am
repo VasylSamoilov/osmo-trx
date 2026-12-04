@@ -211,6 +211,16 @@ osmo_trx_ms_blade_CPPFLAGS  = $(AM_CPPFLAGS) $(BLADE_CFLAGS) -DBUILDBLADE
 endif
 endif
 
+if DEVICE_LIBSDR
+bin_PROGRAMS += osmo-trx-sdr
+osmo_trx_sdr_SOURCES = osmo-trx.cpp
+osmo_trx_sdr_LDADD = \
+	$(builddir)/device/libsdr/libdevice.la \
+	$(COMMON_LDADD) \
+	$(LIBSDR_LIBS)
+osmo_trx_sdr_CPPFLAGS  = $(AM_CPPFLAGS)
+endif
+
 if DEVICE_IPC
 bin_PROGRAMS += osmo-trx-ipc
 osmo_trx_ipc_SOURCES = osmo-trx.cpp

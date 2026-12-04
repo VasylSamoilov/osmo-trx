@@ -21,3 +21,7 @@ endif
 if DEVICE_BLADE
 SUBDIRS += bladerf
 endif
+
+if DEVICE_LIBSDR
+SUBDIRS += libsdr
+endif
