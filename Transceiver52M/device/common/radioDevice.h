@@ -128,6 +128,16 @@ class RadioDevice {
   virtual bool setRxFreq(double wFreq, size_t chan = 0) = 0;
 
   /**
+   * @brief A burst was received: its frequency offset, from its training sequence
+   * @param hz The offset (Hz): the burst is that much above the receive frequency
+   * @param ci The burst's C/I (dB)
+   * @param chan The channel it was received on
+   *
+   * A device whose receiver drifts (a cheap crystal) may follow the bursts with it.
+   */
+  virtual void rxFreqOffset(double hz, double ci, size_t chan = 0) {}
+
+  /**
    * @brief Get the initial write timestamp, which is the timestamp of the first sample to be transmitted
    * after starting the device.
    * @return The initial write timestamp

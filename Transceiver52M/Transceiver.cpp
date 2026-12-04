@@ -710,7 +710,7 @@ static inline int8_t energy_to_rssi_dbm(float energy, double rxFullScale, double
 int Transceiver::pullRadioVector(size_t chan, struct osmo_trxd_burst_ind *bi)
 {
   int rc;
-  struct estim_burst_params ebp;
+  struct estim_burst_params ebp = {};
   float max = -1.0, avg = 0.0;
   unsigned max_toa;
   int max_i = -1;
@@ -828,6 +828,10 @@ int Transceiver::pullRadioVector(size_t chan, struct osmo_trxd_burst_ind *bi)
   bi->toa256 = (int16_t) lround(ebp.toa * 256.0);
   bi->tsc = ebp.tsc;
   bi->ci_cb = (int16_t) lround(ebp.ci * 10.0);
+
+  /* the frequency offset of a GMSK burst, for a device that follows it */
+  if ((rc == TSC || rc == RACH || rc == EXT_RACH) && ebp.fo != 0.0f)
+    mRadioInterface->rxFreqOffset(ebp.fo, ebp.ci, chan);
 
   /* EDGE demodulator returns 444 (gSlotLen * 3) bits */
   if (rxBurst->size() == EDGE_BURST_NBITS) {

@@ -1626,6 +1626,30 @@ static float computeCI(const signalVector *burst, const CorrelationSequence *syn
 }
 
 /*
+ * Frequency offset (Hz) of a received burst against the ideal training
+ * sequence: the phase turned between the correlation of its first and of its
+ * second half, at the place where computeCI() finds the sequence. The burst
+ * is at 1 sample per symbol here.
+ */
+static float computeFreqOffset(const signalVector *burst, const CorrelationSequence *sync,
+                               float toa, int start)
+{
+  const int N = sync->sequence->size(), h = N / 2;
+  const int ps = start + 1 - N + (int)roundf(toa);
+  complex z1 = 0.0f, z2 = 0.0f, z;
+
+  if (h < 4 || ps < 0 || ps + 2 * h > (int)burst->size())
+    return 0.0f;
+  for (int i = 0; i < h; i++) {
+    z1 += (*burst)[ps + i] * (*sync->sequence)[i];
+    z2 += (*burst)[ps + h + i] * (*sync->sequence)[h + i];
+  }
+  z = z2 * z1.conj();
+  /* h symbols apart; unambiguous within +-GSM rate / (2 h) */
+  return atan2f(z.imag(), z.real()) / (2.0f * M_PI * h) * (1625e3f / 6.0f);
+}
+
+/*
  * Detect a burst based on correlation and peak-to-average ratio
  *
  * For one sampler-per-symbol, perform fast peak detection (no interpolation)
@@ -1643,6 +1667,7 @@ static int detectBurst(const signalVector &burst,
   complex xcorr;
   int rc = 1;
 
+  ebp->fo = 0.0f;
   switch (sps) {
   case 1:
     corr_in = &burst;
@@ -1683,6 +1708,9 @@ static int detectBurst(const signalVector &burst,
 
   /* Compute C/I */
   ebp->ci = computeCI(corr_in, sync, ebp->toa, start, xcorr);
+
+  /* and the frequency offset */
+  ebp->fo = computeFreqOffset(corr_in, sync, ebp->toa, start);
 
   /* Normalize our channel gain */
   ebp->amp = xcorr / sync->gain;

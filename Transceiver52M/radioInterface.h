@@ -110,6 +110,9 @@ public:
   /** return base RSSI offset to apply for received samples **/
   virtual double rssiOffset(size_t chan = 0);
 
+  /** a received burst's frequency offset (Hz) and C/I (dB), to the device */
+  void rxFreqOffset(double hz, double ci, size_t chan = 0) { mDevice->rxFreqOffset(hz, ci, chan); }
+
   /** drive transmission of GSM bursts */
   void driveTransmitRadio(std::vector<signalVector *> &bursts,
                           std::vector<bool> &zeros);

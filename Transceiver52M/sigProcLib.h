@@ -112,6 +112,7 @@ struct estim_burst_params {
         float toa;
         uint8_t tsc;
         float ci;
+        float fo;   /* frequency offset of the burst (Hz), from its training sequence; 0 when not measured */
 };
 /**
         8-PSK/GMSK/RACH burst detector
