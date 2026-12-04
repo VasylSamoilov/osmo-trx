@@ -164,7 +164,12 @@ int makeTransceiver(struct trx_ctx *trx, RadioInterface *radio)
 {
 	VectorFIFO *fifo;
 
-	transceiver = new Transceiver(&trx->cfg, GSM::Time(3,0), radio);
+	/* a device with a longer TX path (USB, a DMA ring, two clocks) starts at its own latency */
+	GSM::Time latency(3, 0);
+	if (radio->minLatency() > latency)
+		latency = radio->minLatency();
+
+	transceiver = new Transceiver(&trx->cfg, latency, radio);
 	if (!transceiver->init()) {
 		LOG(ALERT) << "Failed to initialize transceiver";
 		return -1;
