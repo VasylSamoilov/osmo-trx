@@ -628,26 +628,42 @@ SdrDevice::LoopbackResult SdrDevice::loopback_measure(bool log)
 	for (i = 0; i < LB_N2; i++)
 		e_rx2 += drx[i] * drx[i];
 	double c2_best = -1.0, c2_second = -1.0;
-	int k_best = 0, k_lo = (int)std::ceil((-LB_LAG + 1 - best) / slot), k_hi = (int)std::floor((LB_LAG - 1 - best) / slot);
+	int lag_best = best, k_lo = (int)std::ceil((-LB_LAG + 1 - best) / slot), k_hi = (int)std::floor((LB_LAG - 1 - best) / slot);
 	for (int k = k_lo; k <= k_hi; k++) {
-		int lk = (int)std::lround(best + k * slot);
-		double el = e_at(0, LB_N2, lk);
+		/* slots are 157 and 156 symbols (156.25 on average): a copy is
+		 * within a sample of k slots away, the best of the three */
+		int lk0 = (int)std::lround(best + k * slot), lk_best = lk0;
+		double c_k = -1.0;
 
-		if (el <= 0.0)
+		for (int lk = lk0 - 1; lk <= lk0 + 1; lk++) {
+			double el;
+
+			if (lk <= -LB_LAG || lk >= LB_LAG)
+				continue;
+			el = e_at(0, LB_N2, lk);
+			if (el <= 0.0)
+				continue;
+			c = 0.0;
+			for (i = 0; i < LB_N2; i++)
+				c += drx[i] * dtx[LB_LAG + i - lk];
+			c /= std::sqrt(e_rx2 * el);
+			if (c > c_k) {
+				c_k = c;
+				lk_best = lk;
+			}
+		}
+		if (c_k < 0.0)
 			continue;
-		c = 0.0;
-		for (i = 0; i < LB_N2; i++)
-			c += drx[i] * dtx[LB_LAG + i - lk];
-		c /= std::sqrt(e_rx2 * el);
+		c = c_k;
 		if (c > c2_best) {
 			c2_second = c2_best;
 			c2_best = c;
-			k_best = k;
+			lag_best = lk_best;
 		} else if (c > c2_second)
 			c2_second = c;
 	}
-	double lag = best + frac + k_best * slot;
-	best = (int)std::lround(best + k_best * slot);
+	double lag = lag_best + frac;
+	best = lag_best;
 	/* unique: the next slot's copy clearly below (the readings that agree
 	 * are taken anyway: the startup measurement) */
 	bool unique = c2_best > 0.0 && c2_second < c2_best * (1.0 - LB_UNIQUE);
