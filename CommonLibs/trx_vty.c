@@ -157,13 +157,15 @@ DEFUN(cfg_base_port, cfg_base_port_cmd,
 }
 
 DEFUN(cfg_dev_args, cfg_dev_args_cmd,
-	"dev-args DESC",
+	"dev-args .DESC",
 	"Set the device-specific arguments to pass to the device\n"
-	"Device-specific arguments\n")
+	"Device-specific arguments (the rest of the line, spaces kept)\n")
 {
 	struct trx_ctx *trx = trx_from_vty(vty);
+	char *args = argv_concat(argv, argc, 0);
 
-	osmo_talloc_replace_string(trx, &trx->cfg.dev_args, argv[0]);
+	osmo_talloc_replace_string(trx, &trx->cfg.dev_args, args);
+	talloc_free(args);
 
 	return CMD_SUCCESS;
 }
