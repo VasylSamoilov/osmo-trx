@@ -22,6 +22,8 @@
 #include <cstring>
 #include <sstream>
 #include <unistd.h>
+#include <pthread.h>
+#include <sched.h>
 
 #include "Logger.h"
 #include "SdrDevice.h"
@@ -244,6 +246,29 @@ int SdrDevice::open()
 	return NORMAL;
 }
 
+/* The sample pump streams: two above the base real-time priority libsdr gave the
+ * process (above the Transceiver's threads and the main loop), so when it reads or
+ * writes does not depend on their load; equals under SCHED_FIFO do not preempt each
+ * other. The correlation threads (a loopback reading takes ~0.1 s of CPU on a Pi 4)
+ * are auxiliary: normal priority. */
+static void thread_streaming()
+{
+	struct sched_param sp;
+	int policy;
+
+	if (pthread_getschedparam(pthread_self(), &policy, &sp) || (policy != SCHED_FIFO && policy != SCHED_RR))
+		return;
+	sp.sched_priority = std::min(sp.sched_priority + 2, sched_get_priority_max(policy));
+	pthread_setschedparam(pthread_self(), policy, &sp);
+}
+
+static void thread_auxiliary()
+{
+	struct sched_param sp = {};
+
+	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+}
+
 bool SdrDevice::start()
 {
 	double tx_f = tx_freq, rx_f = rx_freq;
@@ -317,6 +342,7 @@ bool SdrDevice::start()
 	if (startup && !loopback_busy.exchange(true)) {
 		startup_active = true;
 		std::thread([this] {
+			thread_auxiliary();
 			startup_measure();
 			startup_active = false;
 			loopback_busy = false;
@@ -515,6 +541,20 @@ void SdrDevice::report(double now)
 	   << rx_overruns << ", RX behind the antenna up to " << rx_wait_max * 1e3 << " ms (min latency "
 	   << minLatency().FN() << " frames)";
 	rx_wait_max = 0.0;
+	/* how far each line's sample number at this moment moved since the last
+	 * report beyond the nominal rate: a steady figure is the clock's offset
+	 * (-11 ppm: -30 a report); a jump is the line itself moving (what the
+	 * servo follows) */
+	if (sdr_rx_timeline(sdr, &rxl) == 0 && tx_timeline_rc == 0 && sdr_tx_timeline(sdr, &txl) == 0) {
+		double nrx = rxl.pos + (now - rxl.raw) * rxl.rate, ntx = txl.pos + (now - txl.raw) * txl.rate;
+
+		if (rep_prev_t > 0.0)
+			os << ", lines RX " << (nrx - rep_prev_nrx) - dsp_rate * (now - rep_prev_t)
+			   << " TX " << (ntx - rep_prev_ntx) - dsp_rate * (now - rep_prev_t) << " samples";
+		rep_prev_t = now;
+		rep_prev_nrx = nrx;
+		rep_prev_ntx = ntx;
+	}
 	if (afc_range > 0.0) {
 		std::lock_guard<std::mutex> l(afc_lock);
 
@@ -559,32 +599,44 @@ SdrDevice::LoopbackResult SdrDevice::loopback_measure(bool log)
 	double c, best_c = -1.0, c_m = 0.0, c_p = 0.0, e_rx = 0.0, e_tx = 0.0, m;
 	const int off = LB_N2 - LB_N;	/* the short window in the long one */
 
+	/* the samples copied under the locks (plain copies: the pump, which
+	 * stores RX and makes TX under them, must not wait for the math; it
+	 * did, ~20 ms a reading, and the RX ran 15 ms behind the antenna) */
+	std::vector<std::complex<float>> rraw(LB_N2 + 1), traw(LB_N2 + 2 * LB_LAG + 1);
 	{
 		std::lock_guard<std::mutex> lr(rx_lock);
 		/* RX that is in the ring, its TX all written long ago */
 		t2 = rx_end - LB_N2 - 1;
 		if (t2 - 1 < (long long)ts_initial)
 			return res;
-		for (i = 0; i < LB_N2; i++) {
-			long long a = (t2 + i - 1) % RX_RING, b = (t2 + i) % RX_RING;
-			float ai = rx_ring[2 * a], aq = rx_ring[2 * a + 1], bi = rx_ring[2 * b], bq = rx_ring[2 * b + 1];
+		for (i = 0; i <= LB_N2; i++) {
+			long long a = (t2 + i - 1) % RX_RING;
 
-			drx[i] = std::atan2(bq * ai - bi * aq, bi * ai + bq * aq);
-			if (i >= off)
-				crx[i - off] = std::complex<float>(bi, bq);
+			rraw[i] = std::complex<float>(rx_ring[2 * a], rx_ring[2 * a + 1]);
 		}
 	}
 	{
 		std::lock_guard<std::mutex> lt(tx_lock);
 		if (tx_begin < 0 || t2 - LB_LAG - 1 < tx_begin || t2 + LB_N2 + LB_LAG > tx_end || t2 + LB_N2 + LB_LAG - tx_end < -TX_RING)
 			return res;
-		for (i = 0; i < LB_N2 + 2 * LB_LAG; i++) {
-			long long a = (t2 - LB_LAG + i - 1) % TX_RING, b = (t2 - LB_LAG + i) % TX_RING;
-			float ai = tx_ring[2 * a], aq = tx_ring[2 * a + 1], bi = tx_ring[2 * b], bq = tx_ring[2 * b + 1];
+		for (i = 0; i <= LB_N2 + 2 * LB_LAG; i++) {
+			long long a = (t2 - LB_LAG + i - 1) % TX_RING;
 
-			dtx[i] = std::atan2(bq * ai - bi * aq, bi * ai + bq * aq);
-			ctx[i] = std::complex<float>(bi, bq);
+			traw[i] = std::complex<float>(tx_ring[2 * a], tx_ring[2 * a + 1]);
 		}
+	}
+	for (i = 0; i < LB_N2; i++) {
+		const std::complex<float> &x = rraw[i], &y = rraw[i + 1];
+
+		drx[i] = std::atan2(y.imag() * x.real() - y.real() * x.imag(), y.real() * x.real() + y.imag() * x.imag());
+		if (i >= off)
+			crx[i - off] = y;
+	}
+	for (i = 0; i < LB_N2 + 2 * LB_LAG; i++) {
+		const std::complex<float> &x = traw[i], &y = traw[i + 1];
+
+		dtx[i] = std::atan2(y.imag() * x.real() - y.real() * x.imag(), y.real() * x.real() + y.imag() * x.imag());
+		ctx[i] = y;
 	}
 	m = 0.0;
 	for (i = 0; i < LB_N2; i++)
@@ -902,26 +954,30 @@ void SdrDevice::startup_measure()
 	sdr_set_rx_frequency(rx_freq);
 	if (ok)
 		df = df2;	/* the latest */
+	/* not applied: how far off our TX is heard through rpitx's spurs and
+	 * phase noise scatters by hundreds of Hz from run to run (-634 .. +451
+	 * Hz measured, the RTL-SDR's own crystal error is within 1 ppm = 900 Hz
+	 * of that): the phones lock to our TX and the uplink arrives where it
+	 * does; a trim would be a guess. Logged, as the --sdr-rx-ppm it would be */
 	trim = df * (ul > 0.0 ? ul : tx_freq) / tx_freq;
-	if (afc_range > 0.0)
-		trim = std::max(-afc_range, std::min(afc_range, trim));
 	{
 		std::lock_guard<std::mutex> l(afc_lock);
-		afc_trim = afc_logged = trim;
+		afc_trim = afc_logged = 0.0;
 		afc_est.clear();
 		afc_hold_until = sdr_raw_time() + SU_SETTLE;
-		afc_turn = trim;
+		afc_turn = 0.0;
 	}
 	/* the trim was measured against our TX as it is now */
 	tx_err_ref_pending = true;
-	LOGC(DDEV, NOTICE) << "libsdr startup: the RX back on " << rx_freq << " Hz, trim " << trim
-			   << " Hz (as --sdr-rx-ppm " << sdr_config->rx_ppm + trim / (ul > 0.0 ? ul : tx_freq) * 1e6
-			   << ")" << (afc_range > 0.0 ? ", the AFC follows from there" : "");
+	LOGC(DDEV, NOTICE) << "libsdr startup: the RX back on " << rx_freq << " Hz; our TX was heard " << trim
+			   << " Hz off there (as --sdr-rx-ppm " << sdr_config->rx_ppm + trim / (ul > 0.0 ? ul : tx_freq) * 1e6
+			   << "), not applied" << (afc_range > 0.0 ? "; the AFC starts from 0" : "");
 }
 
 /* the only thread on libsdr: RX into the ring, TX from osmo-trx's stream */
 void SdrDevice::pump()
 {
+	thread_streaming();
 	std::vector<float> rx(2 * buffer_size), tx(2 * buffer_size);
 	long long last_late = 0;
 
@@ -1034,6 +1090,7 @@ void SdrDevice::pump()
 		if (loopback && now - loopback_time >= LB_INTERVAL && !loopback_busy.exchange(true)) {
 			loopback_time = now;
 			std::thread([this] {
+				thread_auxiliary();
 				loopback_measure(true);
 				loopback_busy = false;
 			}).detach();
