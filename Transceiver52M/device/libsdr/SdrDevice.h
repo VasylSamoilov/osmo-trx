@@ -170,6 +170,8 @@ class SdrDevice : public RadioDevice {
 	bool tx_locked = false;
 	double tx_p = 0.0;
 	double tx_step = 1.0;
+	double tx_rate_ppm = 0.0;	/* the TX device's rate error taken out (sdr_tx_rate_error) */
+	bool tx_rate_have = false;
 	double tx_base = 1.0;		/* osmo-trx samples per device sample: the exact symbol rate on the air */
 	double tx_adj_applied = 0.0;	/* the timing_adj tx_p has in it */
 	double tx_target_bias = 0.0;	/* samples the lines' target is off the measured position */

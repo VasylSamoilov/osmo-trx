@@ -73,6 +73,7 @@ int use_sdr = 0;	/* set by libsdr's options when a device is given */
  *   startup and only corrected for a long-term drift: the lines it is measured
  *   against refit by +-5 samples, and the TX must not follow that on the air. */
 #define SERVO_GAIN	0.05		/* of the TX position error taken out per block (lines not full yet) */
+#define TX_RATE_SLEW	0.01		/* ppm/s: the TX device's rate error followed after the first reading */
 #define SERVO_MAX	5e-8		/* the most the TX step leaves tx_base (0.05 ppm) while the lines fill */
 #define RX_SERVO_MAX	1.0		/* ppm the RX ring's clock ratio may be moved from the measured one:
 					 * the crystals drift as they warm (0.45 ppm in 8 min measured) */
@@ -352,6 +353,7 @@ bool SdrDevice::start()
 	tx_pos = 0;
 	tx_locked = false;
 	tx_step = tx_base;
+	tx_rate_have = false;
 	tx_target_bias = 0.0;
 	tx_bias_pending = false;
 	su_ratio_ppm = 0.0;
@@ -479,6 +481,29 @@ void SdrDevice::produce_tx(float *iq, int num)
 		memset(iq, 0, sizeof(float) * 2 * num);
 		tx_locked = false;
 		return;
+	}
+	/* the TX device's samples off their rate against its carrier (rpitx's
+	 * pacing divider): the symbol clock is the carrier's only if tx_base
+	 * takes it out. The first reading at once, later ones slowly */
+	{
+		double e;
+
+		if (sdr_tx_rate_error(sdr, &e) == 0) {
+			if (!tx_rate_have) {
+				tx_rate_have = true;
+				tx_rate_ppm = e;
+				LOGC(DDEV, NOTICE) << "libsdr: the TX device's samples are " << e
+						   << " ppm off its rate against its carrier: the symbol clock takes it out";
+			} else {
+				double lim = TX_RATE_SLEW * num / dsp_rate;
+
+				tx_rate_ppm += std::max(-lim, std::min(lim, e - tx_rate_ppm));
+			}
+			double nb = GSM_SYMBOL_RATE * tx_sps / (dsp_rate * (1.0 + tx_rate_ppm * 1e-6));
+
+			tx_step += nb - tx_base;
+			tx_base = nb;
+		}
 	}
 	/* a line that started again (samples lost unseen, an underflow), or
 	 * TX on a line now that was placed without one: the slow servo would
