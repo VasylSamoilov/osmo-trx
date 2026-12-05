@@ -198,6 +198,7 @@ class SdrDevice : public RadioDevice {
 	std::atomic<double> su_ratio_ppm{ 0.0 };	/* the RX clock against ours as the measurement hears it */
 	std::atomic<bool> su_have{ false };		/* measured (the pump resamples by it) */
 	double rx_servo_ppm = 0.0;			/* the slow servo's correction of the ratio (pump) */
+	double rx_servo_int = 0.0;			/* its integral part (ppm) */
 
 	/* AFC (--trx-afc <Hz>): the RX samples are turned by the received
 	 * bursts' frequency offset, at most that much */
